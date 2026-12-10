@@ -40,6 +40,30 @@ Each tier carries `stripe_product_id`, monthly/yearly price IDs and amounts, dis
 
 ---
 
+## Subscription discount
+
+A Stripe coupon lowers the charge; the app adds it when it creates the subscription. Quotes and the tier list show `monthly_discount` / `yearly_discount` (cents) from the tier row, so keep those equal to the coupon. Coupons live in Stripe, so the database needs no change.
+
+| Setting | Meaning |
+| ------- | ------- |
+| `ENABLE_DISCOUNT` | Turns the discount on. |
+| `DISCOUNT_YEARLY_ID` | Coupon for yearly plans (`once`: first invoice only). |
+| `DISCOUNT_MONTHLY_ID` | Coupon for monthly plans; a prefix when `DISCOUNT_END_AT` is set. |
+| `DISCOUNT_END_AT` | Optional end, UTC (e.g. `2027-12-31T23:59:59Z`). After it the coupon is no longer added or shown. |
+
+Stripe can end a discount only after a number of months. With `DISCOUNT_END_AT` set, the app gives a monthly sign-up the coupon `<DISCOUNT_MONTHLY_ID>_<n>m`, where n counts the monthly invoices from the sign-up month through the end month (Jan 2027 sign-up, Dec 2027 end: `_12m`). Stripe drops the discount after the last invoice before the end, so you run nothing on that day. Code: `subscription_coupon_id` in [virtual_labs/services/billing.py](virtual_labs/services/billing.py).
+
+[scripts/promotion_2027.py](scripts/promotion_2027.py) creates the coupons and moves the current discount users onto them. Without `--apply` it only prints the plan, and you can re-run it safely:
+
+```bash
+uv run python scripts/promotion_2027.py --env-file .env.production
+uv run python scripts/promotion_2027.py --env-file .env.production --apply
+```
+
+Rollout order: run the script, deploy the app, then change the env vars in AWS (`virtual-lab-manager/container.tf`). If the app points to a coupon Stripe doesn't have, sign-ups fail. For a new campaign, copy the script and edit the values at its top.
+
+---
+
 ## Credits & currency
 
 - **Internal currency:** credits. All accounting and quota enforcement work in credits, not money.

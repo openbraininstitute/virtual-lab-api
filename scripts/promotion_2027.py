@@ -1,24 +1,12 @@
-"""Extend the 50% subscription promotion until 31 Dec 2027. Run it once.
+"""Extend the 50% subscription promotion to 31 Dec 2027: create the 2027
+coupons and move current promotion users onto them.
 
-Rule: only invoices dated on or before 31 Dec 2027 get the discount, and it
-stops by itself (no cleanup run needed).
+Stripe can't end a discount on a date, only after n months, so monthly coupons
+are `<MONTHLY_PREFIX>_<n>m`, n = monthly invoices from this month through
+Dec 2027. REDEEM_BY and MONTHLY_PREFIX must match the app's DISCOUNT_END_AT and
+DISCOUNT_MONTHLY_ID.
 
-    1. creates the 2027 coupons (skips the ones that already exist and match):
-       - yearly_promotion_2027: once
-       - monthly_promotion_2027_<n>m, n = 1..13: repeating n months
-         A Stripe discount can't end on a date, only after n months. So the app
-         gives a monthly sign-up the coupon for the months left until Dec 2027
-         (services/billing.subscription_coupon_id, DISCOUNT_END_AT).
-    2. moves every current promotion user onto them, same rule:
-       - monthly: run by 20 Dec 2026 -> 13 months: Dec 2026..Dec 2027 invoices
-       - yearly:  the once coupon, used on their 2027 renewal
-
-New users get the coupons through DISCOUNT_MONTHLY_ID (prefix),
-DISCOUNT_YEARLY_ID and DISCOUNT_END_AT (AWS: virtual-lab-manager/container.tf).
-Nothing is stored in the database.
-
-Dry-run by default: it reads Stripe and prints the plan. `--apply` writes.
-Safe to run again: done items are skipped (idempotent).
+Dry-run by default; `--apply` writes. Safe to re-run.
 
     uv run python scripts/promotion_2027.py --env-file .env.production
     uv run python scripts/promotion_2027.py --env-file .env.production --apply
@@ -35,6 +23,8 @@ import stripe
 from dotenv import dotenv_values
 from loguru import logger
 
+from virtual_labs.shared.utils.billing import invoice_months
+
 logger.configure(handlers=[{"sink": sys.stdout, "format": "{message}"}])
 
 Interval = Literal["month", "year"]
@@ -48,17 +38,12 @@ class Coupon:
     months: int | None = None
 
 
-# Campaign data: next promotion = change these values, not the code.
 PERCENT_OFF = 50
-REDEEM_BY = datetime(
-    2027, 12, 31, 23, 59, 59, tzinfo=timezone.utc
-)  # = app DISCOUNT_END_AT
+REDEEM_BY = datetime(2027, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
 OLD_COUPONS = {"monthly_promotion_2nd_year", "yearly_promotion_2nd_year"}
-MONTHLY_PREFIX = "monthly_promotion_2027"  # = app DISCOUNT_MONTHLY_ID
+MONTHLY_PREFIX = "monthly_promotion_2027"
 YEARLY = Coupon("yearly_promotion_2027", "Yearly promotion 2027", "once")
-MAX_MONTHS = (
-    13  # a sign-up in Dec 2026; deploy the app change before 2027 for this to hold
-)
+MAX_MONTHS = 13  # a Dec 2026 sign-up; assumes the app ships before 2027
 MONTHLY = {
     n: Coupon(
         f"{MONTHLY_PREFIX}_{n}m", f"Monthly promotion 2027 ({n} months)", "repeating", n
@@ -67,22 +52,16 @@ MONTHLY = {
 }
 ALL_COUPONS = [YEARLY, *MONTHLY.values()]
 LIVE_STATUSES = {"active", "trialing", "past_due"}
-STRIPE_API_VERSION = "2024-04-10"  # same as the app (settings.STRIPE_API_VERSION)
+STRIPE_API_VERSION = "2024-04-10"
 
 
 def add_months(when: datetime, months: int) -> datetime:
-    """Same month arithmetic as Stripe: day clamped to the target month's length."""
+    """Adds months the way Stripe does: day clamped to the month's length."""
     total = when.month - 1 + months
     year, month = when.year + total // 12, total % 12 + 1
     return when.replace(
         year=year, month=month, day=min(when.day, calendar.monthrange(year, month)[1])
     )
-
-
-def months_left(now: datetime) -> int:
-    """Monthly invoices from this month through Dec 2027 (same as the app's rule)."""
-    start, last = now.astimezone(timezone.utc), REDEEM_BY
-    return (last.year - start.year) * 12 + last.month - start.month + 1
 
 
 def ts(value: int | None) -> datetime | None:
@@ -98,7 +77,6 @@ def coupon_id_of(discount) -> str | None:
 
 
 def ensure_coupon(client: stripe.StripeClient, spec: Coupon, apply: bool) -> bool:
-    """Create the coupon, or check the existing one matches. False = stop."""
     try:
         found = client.coupons.retrieve(spec.id)
     except stripe.InvalidRequestError as e:
@@ -132,26 +110,20 @@ def ensure_coupon(client: stripe.StripeClient, spec: Coupon, apply: bool) -> boo
     if spec.months:
         params["duration_in_months"] = spec.months
     if apply:
-        client.coupons.create(
-            params
-        )  # fixed id: a second create fails, never duplicates
+        client.coupons.create(params)
     logger.info(f"{'✅ created' if apply else '🧪 would create'} coupon {params}")
     return True
 
 
-def check_window(sub, interval: Interval, months: int, now: datetime) -> str | None:
-    """Why this subscription can't get the coupon now, or None if it can."""
+def skip_reason(sub, interval: Interval, months: int, now: datetime) -> str | None:
     period_end = ts(sub.current_period_end)
     if interval == "year":
-        # the once coupon is used on the next renewal: it must be a 2027 invoice
         if period_end > REDEEM_BY:
             return f"next yearly renewal {day(period_end)} is after 2027"
         return None
-    # monthly: the discount must cover the Dec 2027 invoice and stop before Jan 2028
     end = add_months(now, months)
-    anchor = ts(
-        sub.billing_cycle_anchor
-    )  # the billing day; period_end may be clamped (e.g. 28 Feb)
+    # not current_period_end: Stripe clamps it (e.g. 28 Feb)
+    anchor = ts(sub.billing_cycle_anchor)
     last_2027 = add_months(anchor, (2027 - anchor.year) * 12 + 12 - anchor.month)
     first_2028 = add_months(last_2027, 1)
     if not last_2027 < end < first_2028:
@@ -163,8 +135,7 @@ def check_window(sub, interval: Interval, months: int, now: datetime) -> str | N
 
 
 def iter_live_subscriptions(client: stripe.StripeClient):
-    # one paged list call (100 per page) with the latest invoice inlined:
-    # no per-subscription request
+    # expand latest_invoice to avoid one request per subscription
     params = {"status": "all", "limit": 100, "expand": ["data.latest_invoice"]}
     for sub in client.subscriptions.list(params).auto_paging_iter():
         if sub.status in LIVE_STATUSES:
@@ -176,7 +147,7 @@ def start(client: stripe.StripeClient, apply: bool) -> bool:
         return False
 
     now = datetime.now(timezone.utc)
-    months = months_left(now)
+    months = invoice_months(now, REDEEM_BY)
     if not 1 <= months <= MAX_MONTHS:
         logger.error(
             f"❌ {months} months left: outside 1..{MAX_MONTHS}, nothing to move"
@@ -192,12 +163,12 @@ def start(client: stripe.StripeClient, apply: bool) -> bool:
             done += 1
             continue
         if current not in OLD_COUPONS and last_paid not in OLD_COUPONS:
-            continue  # not a promotion user
+            continue
 
         interval: Interval = sub["items"].data[0].price.recurring.interval
         target = MONTHLY[months] if interval == "month" else YEARLY
         label = f"{sub.id} ({interval}, customer {sub.customer}, renews {day(ts(sub.current_period_end))})"
-        reason = check_window(sub, interval, months, now)
+        reason = skip_reason(sub, interval, months, now)
         if reason:
             skipped += 1
             logger.error(f"❌ skip {label}: {reason}")
@@ -209,7 +180,7 @@ def start(client: stripe.StripeClient, apply: bool) -> bool:
             continue
         updated = client.subscriptions.update(
             sub.id,
-            {"discounts": [{"coupon": target.id}]},  # replaces the old discount
+            {"discounts": [{"coupon": target.id}]},
             {"idempotency_key": f"promotion-2027-{sub.id}-{target.id}"},
         )
         got = coupon_id_of(updated.discount)

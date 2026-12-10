@@ -76,7 +76,6 @@ async def list_subscription_tiers(
         subscription_tier_models = result.scalars().all()
 
         subscription_tiers: List[SubscriptionTier] = []
-        # same rule as the charge: no discount shown once the promotion is off
         discount_on = subscription_discount_active()
 
         for tier_model in subscription_tier_models:

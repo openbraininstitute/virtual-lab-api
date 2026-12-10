@@ -335,7 +335,6 @@ def promotion_2027(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize(
     ("now", "coupon"),
     [
-        # one discounted invoice per month from sign-up through Dec 2027
         (datetime(2026, 12, 11, tzinfo=timezone.utc), "monthly_promotion_2027_13m"),
         (datetime(2027, 1, 31, tzinfo=timezone.utc), "monthly_promotion_2027_12m"),
         (datetime(2027, 11, 15, tzinfo=timezone.utc), "monthly_promotion_2027_2m"),
@@ -343,7 +342,6 @@ def promotion_2027(monkeypatch: pytest.MonkeyPatch) -> None:
             datetime(2027, 12, 31, 23, 0, tzinfo=timezone.utc),
             "monthly_promotion_2027_1m",
         ),
-        # after the end: no coupon at all (an expired coupon would fail the sign-up)
         (datetime(2028, 1, 1, tzinfo=timezone.utc), None),
     ],
 )
@@ -354,7 +352,6 @@ def test_monthly_coupon_length_ends_the_discount_with_2027(
 
 
 def test_monthly_coupon_length_is_counted_in_utc(promotion_2027: None) -> None:
-    # 1 Jan 2027 00:30 in Zurich is still 31 Dec 2026 in UTC
     zurich = timezone(timedelta(hours=1))
     now = datetime(2027, 1, 1, 0, 30, tzinfo=zurich)
     assert subscription_coupon_id("month", now) == "monthly_promotion_2027_13m"
