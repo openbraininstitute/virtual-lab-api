@@ -2,9 +2,9 @@
 coupons and move current promotion users onto them.
 
 Stripe can't end a discount on a date, only after n months, so monthly coupons
-are `<MONTHLY_PREFIX>_<n>m`, n = monthly invoices from this month through
-Dec 2027. REDEEM_BY and MONTHLY_PREFIX must match the app's DISCOUNT_END_AT and
-DISCOUNT_MONTHLY_ID.
+are `<MONTHLY_PREFIX>_<n>m`, n = monthly invoices left, from the
+subscription's next renewal through Dec 2027. REDEEM_BY and MONTHLY_PREFIX
+must match the app's DISCOUNT_END_AT and DISCOUNT_MONTHLY_ID.
 
 Dry-run by default; `--apply` writes. Safe to re-run.
 
@@ -124,6 +124,8 @@ def skip_reason(sub, interval: Interval, months: int, now: datetime) -> str | No
         if period_end > REDEEM_BY:
             return f"next yearly renewal {day(period_end)} is after 2027"
         return None
+    if months not in MONTHLY:
+        return f"{months} months left, outside 1..{MAX_MONTHS}"
     end = add_months(now, months)
     # not current_period_end: Stripe clamps it (e.g. 28 Feb)
     anchor = ts(sub.billing_cycle_anchor)
@@ -150,12 +152,6 @@ def start(client: stripe.StripeClient, apply: bool) -> bool:
         return False
 
     now = datetime.now(timezone.utc)
-    months = invoice_months(now, REDEEM_BY)
-    if not 1 <= months <= MAX_MONTHS:
-        logger.error(
-            f"❌ {months} months left: outside 1..{MAX_MONTHS}, nothing to move"
-        )
-        return False
     new_ids = {c.id for c in ALL_COUPONS}
     done = moved = skipped = 0
     for sub in iter_live_subscriptions(client):
@@ -169,13 +165,17 @@ def start(client: stripe.StripeClient, apply: bool) -> bool:
             continue
 
         interval: Interval = sub["items"].data[0].price.recurring.interval
-        target = MONTHLY[months] if interval == "month" else YEARLY
+        # count from the next renewal, not today: the coupon runs n months from
+        # now, so this month's invoice, if already paid, must not be counted
+        renews = datetime.fromtimestamp(sub.current_period_end, timezone.utc)
+        months = invoice_months(renews, REDEEM_BY)
         label = f"{sub.id} ({interval}, customer {sub.customer}, renews {day(ts(sub.current_period_end))})"
         reason = skip_reason(sub, interval, months, now)
         if reason:
             skipped += 1
             logger.error(f"❌ skip {label}: {reason}")
             continue
+        target = MONTHLY[months] if interval == "month" else YEARLY
 
         if not apply:
             moved += 1
