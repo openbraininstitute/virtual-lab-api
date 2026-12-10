@@ -58,11 +58,7 @@ EOT
 USER app
 WORKDIR /app
 
-ARG APP_VERSION
-ARG COMMIT_SHA
-ENV PATH="/app/.venv/bin:$PATH" \
-    APP_VERSION=${APP_VERSION} \
-    COMMIT_SHA=${COMMIT_SHA}
+ENV PATH="/app/.venv/bin:$PATH"
 
 COPY --chown=app:app --from=builder /app/.venv/ .venv/
 COPY --chown=app:app alembic.ini docker-entrypoint.sh ./
@@ -76,6 +72,12 @@ python -V
 python -m site
 python -c 'import virtual_labs'
 EOT
+
+# After the last RUN: a new tag or commit changes only these metadata layers, not the cache above.
+ARG APP_VERSION
+ARG COMMIT_SHA
+ENV APP_VERSION=${APP_VERSION} \
+    COMMIT_SHA=${COMMIT_SHA}
 
 EXPOSE 8000
 

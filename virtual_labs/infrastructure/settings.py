@@ -179,9 +179,12 @@ class Settings(BaseSettings):
             )
         return value
 
-    @field_validator("STRIPE_CREDIT_TAX_CODE", mode="before")
+    # A Docker build without the build arg sets APP_VERSION/COMMIT_SHA to "": treat it as unset.
+    @field_validator(
+        "STRIPE_CREDIT_TAX_CODE", "APP_VERSION", "COMMIT_SHA", mode="before"
+    )
     @classmethod
-    def normalize_credit_tax_code(cls, value: str | None) -> str | None:
+    def empty_to_none(cls, value: str | None) -> str | None:
         if value is None:
             return None
         value = value.strip()
