@@ -144,6 +144,36 @@ def _extract_tax_amount(tax_calculation: dict[str, Any], subtotal: int) -> int:
     return 0
 
 
+def subscription_discount_active(now: datetime | None = None) -> bool:
+    """The promotion is on: `ENABLE_DISCOUNT` set and `DISCOUNT_END_AT` not passed."""
+    end = settings.DISCOUNT_END_AT
+    current = now or datetime.now(timezone.utc)
+    return settings.ENABLE_DISCOUNT and (end is None or current <= end)
+
+
+def subscription_coupon_id(interval: str, now: datetime | None = None) -> str | None:
+    """Stripe coupon for a new subscription, or None when the promotion is off.
+
+    A Stripe discount can't end on a date, only after n months. So with
+    `DISCOUNT_END_AT` set, a monthly sign-up gets `<DISCOUNT_MONTHLY_ID>_<n>m`,
+    n = monthly invoices from this month through the end month (Jan 2027 -> 12
+    for a Dec 2027 end): Stripe drops the discount by itself after the last
+    invoice before the end. The coupons are made by scripts/promotion_2027.py.
+    Yearly: a `once` coupon, used on this (in-window) invoice only.
+    """
+    current = now or datetime.now(timezone.utc)
+    if not subscription_discount_active(current):
+        return None
+    if interval != "month":
+        return settings.DISCOUNT_YEARLY_ID
+    end = settings.DISCOUNT_END_AT
+    if end is None:
+        return settings.DISCOUNT_MONTHLY_ID
+    start, last = current.astimezone(timezone.utc), end.astimezone(timezone.utc)
+    months = (last.year - start.year) * 12 + last.month - start.month + 1
+    return f"{settings.DISCOUNT_MONTHLY_ID}_{months}m"
+
+
 def apply_subscription_discount(amount: int, discount: int | None) -> tuple[int, int]:
     """Subtract a tier's promotional discount from a price.
 
@@ -159,7 +189,12 @@ def apply_subscription_discount(amount: int, discount: int | None) -> tuple[int,
     Returns:
         `(net_amount, discount_pct)`; `discount_pct` is rounded, for display.
     """
-    if not settings.ENABLE_DISCOUNT or not discount or discount <= 0 or amount <= 0:
+    if (
+        not subscription_discount_active()
+        or not discount
+        or discount <= 0
+        or amount <= 0
+    ):
         return amount, 0
     applied = min(discount, amount)
     return amount - applied, round(applied * 100 / amount)

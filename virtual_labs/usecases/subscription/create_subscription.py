@@ -67,6 +67,7 @@ from virtual_labs.services.billing import (
     BillingQuoteService,
     is_tax_enabled_for_country,
     save_billing_address_to_user_profile,
+    subscription_coupon_id,
 )
 from virtual_labs.services.payment_guard import (
     CountryMismatchBlocked,
@@ -292,13 +293,7 @@ async def _resolve_tier_and_price(
     if not price_id:
         raise ValueError("Price ID not found")
 
-    discount_id: str | None = None
-    if settings.ENABLE_DISCOUNT:
-        discount_id = (
-            settings.DISCOUNT_MONTHLY_ID
-            if payload.interval == IntervalType.MONTH
-            else settings.DISCOUNT_YEARLY_ID
-        )
+    discount_id = subscription_coupon_id(payload.interval)
 
     # Snapshot the ORM attributes *now* — the txn will commit shortly
     # and expire them.

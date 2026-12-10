@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from types import SimpleNamespace
 from typing import Any, AsyncGenerator, cast
@@ -26,6 +26,7 @@ from virtual_labs.services.billing import (
     is_tax_enabled_for_country,
     quote_expires_at_end_of_today,
     quote_to_response,
+    subscription_coupon_id,
 )
 from virtual_labs.tests.utils import (
     cleanup_all_user_labs,
@@ -318,6 +319,72 @@ def test_discount_larger_than_the_price_never_goes_negative(
     monkeypatch.setattr(settings, "ENABLE_DISCOUNT", True)
 
     assert apply_subscription_discount(5000, 9000) == (0, 100)
+
+
+END_2027 = datetime(2027, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def promotion_2027(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ENABLE_DISCOUNT", True)
+    monkeypatch.setattr(settings, "DISCOUNT_END_AT", END_2027)
+    monkeypatch.setattr(settings, "DISCOUNT_MONTHLY_ID", "monthly_promotion_2027")
+    monkeypatch.setattr(settings, "DISCOUNT_YEARLY_ID", "yearly_promotion_2027")
+
+
+@pytest.mark.parametrize(
+    ("now", "coupon"),
+    [
+        # one discounted invoice per month from sign-up through Dec 2027
+        (datetime(2026, 12, 11, tzinfo=timezone.utc), "monthly_promotion_2027_13m"),
+        (datetime(2027, 1, 31, tzinfo=timezone.utc), "monthly_promotion_2027_12m"),
+        (datetime(2027, 11, 15, tzinfo=timezone.utc), "monthly_promotion_2027_2m"),
+        (
+            datetime(2027, 12, 31, 23, 0, tzinfo=timezone.utc),
+            "monthly_promotion_2027_1m",
+        ),
+        # after the end: no coupon at all (an expired coupon would fail the sign-up)
+        (datetime(2028, 1, 1, tzinfo=timezone.utc), None),
+    ],
+)
+def test_monthly_coupon_length_ends_the_discount_with_2027(
+    promotion_2027: None, now: datetime, coupon: str | None
+) -> None:
+    assert subscription_coupon_id("month", now) == coupon
+
+
+def test_monthly_coupon_length_is_counted_in_utc(promotion_2027: None) -> None:
+    # 1 Jan 2027 00:30 in Zurich is still 31 Dec 2026 in UTC
+    zurich = timezone(timedelta(hours=1))
+    now = datetime(2027, 1, 1, 0, 30, tzinfo=zurich)
+    assert subscription_coupon_id("month", now) == "monthly_promotion_2027_13m"
+
+
+def test_yearly_coupon_is_used_until_the_end(promotion_2027: None) -> None:
+    assert subscription_coupon_id("year", END_2027) == "yearly_promotion_2027"
+    assert subscription_coupon_id("year", END_2027 + timedelta(seconds=1)) is None
+
+
+def test_without_an_end_date_the_plain_coupons_are_used(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "ENABLE_DISCOUNT", True)
+    monkeypatch.setattr(settings, "DISCOUNT_END_AT", None)
+    assert subscription_coupon_id("month") == settings.DISCOUNT_MONTHLY_ID
+    assert subscription_coupon_id("year") == settings.DISCOUNT_YEARLY_ID
+
+    monkeypatch.setattr(settings, "ENABLE_DISCOUNT", False)
+    assert subscription_coupon_id("month") is None
+
+
+def test_quote_shows_no_discount_after_the_promotion_ends(
+    promotion_2027: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert apply_subscription_discount(5000, 2500) == (2500, 50)
+    monkeypatch.setattr(
+        settings, "DISCOUNT_END_AT", datetime(2020, 1, 1, tzinfo=timezone.utc)
+    )
+    assert apply_subscription_discount(5000, 2500) == (5000, 0)
 
 
 @pytest.mark.asyncio

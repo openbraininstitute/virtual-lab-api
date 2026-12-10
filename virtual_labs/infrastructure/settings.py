@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from pydantic import (
     UUID4,
     AliasChoices,
+    AwareDatetime,
     EmailStr,
     Field,
     PostgresDsn,
@@ -119,6 +120,10 @@ class Settings(BaseSettings):
     ENABLE_DISCOUNT: bool = False
     DISCOUNT_MONTHLY_ID: str = "monthly-special-launch-price"
     DISCOUNT_YEARLY_ID: str = "yearly-special-launch-price"
+    # Last moment of the promotion, e.g. 2027-12-31T23:59:59Z (= the coupons'
+    # redeem_by). After it the discount is no longer added or shown. When set,
+    # monthly coupons come in lengths: see services.billing.subscription_coupon_id.
+    DISCOUNT_END_AT: AwareDatetime | None = None
 
     WELCOME_BONUS_CREDITS: Decimal = Decimal(100)
     ENABLE_WELCOME_BONUS: bool = True
