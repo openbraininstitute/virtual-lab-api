@@ -58,7 +58,11 @@ EOT
 USER app
 WORKDIR /app
 
-ENV PATH="/app/.venv/bin:$PATH"
+ARG APP_VERSION
+ARG COMMIT_SHA
+ENV PATH="/app/.venv/bin:$PATH" \
+    APP_VERSION=${APP_VERSION} \
+    COMMIT_SHA=${COMMIT_SHA}
 
 COPY --chown=app:app --from=builder /app/.venv/ .venv/
 COPY --chown=app:app alembic.ini docker-entrypoint.sh ./

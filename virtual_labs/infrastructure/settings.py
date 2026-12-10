@@ -41,6 +41,7 @@ class Settings(BaseSettings):
 
     APP_NAME: str = "virtual-lab-manager service"
     APP_VERSION: str | None = None
+    COMMIT_SHA: str | None = None
     APP_DEBUG: bool = False
     DEPLOYMENT_ENV: _ENVS = _DEPLOYMENT_ENV
     BASE_PATH: str = ""
