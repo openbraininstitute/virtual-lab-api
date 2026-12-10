@@ -179,6 +179,15 @@ def health() -> str:
     return "OK"
 
 
+@base_router.get("/version")
+def version() -> dict[str, str | None]:
+    return {
+        "app_name": settings.APP_NAME,
+        "app_version": settings.APP_VERSION,
+        "commit_sha": settings.COMMIT_SHA,
+    }
+
+
 base_router.include_router(common_router)
 base_router.include_router(project_router)
 base_router.include_router(virtual_lab_router)
