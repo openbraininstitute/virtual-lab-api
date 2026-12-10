@@ -46,7 +46,10 @@ YEARLY = Coupon("yearly_promotion_2027", "Yearly promotion 2027", "once")
 MAX_MONTHS = 13  # a Dec 2026 sign-up; assumes the app ships before 2027
 MONTHLY = {
     n: Coupon(
-        f"{MONTHLY_PREFIX}_{n}m", f"Monthly promotion 2027 ({n} months)", "repeating", n
+        f"{MONTHLY_PREFIX}_{n}m",
+        f"Monthly promotion 2027 ({n} month{'s' if n > 1 else ''})",
+        "repeating",
+        n,
     )
     for n in range(1, MAX_MONTHS + 1)
 }
