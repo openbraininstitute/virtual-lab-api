@@ -27,6 +27,7 @@ from virtual_labs.repositories.user_repo import (
     UserQueryRepository,
 )
 from virtual_labs.services.credit_converter import CreditConverter
+from virtual_labs.shared.utils.billing import invoice_months
 
 
 def billing_address_to_profile_attributes(
@@ -144,6 +145,31 @@ def _extract_tax_amount(tax_calculation: dict[str, Any], subtotal: int) -> int:
     return 0
 
 
+def subscription_discount_active(now: datetime | None = None) -> bool:
+    end = settings.DISCOUNT_END_AT
+    current = now or datetime.now(timezone.utc)
+    return settings.ENABLE_DISCOUNT and (end is None or current <= end)
+
+
+def subscription_coupon_id(interval: str, now: datetime | None = None) -> str | None:
+    """Stripe coupon for a new subscription, or None when the promotion is off.
+
+    Stripe can't end a discount on a date, only after n months, so monthly
+    coupons are `<DISCOUNT_MONTHLY_ID>_<n>m`, n = monthly invoices from this
+    month through the end month (`invoice_months`, also used by
+    scripts/promotion_2027.py).
+    """
+    current = now or datetime.now(timezone.utc)
+    if not subscription_discount_active(current):
+        return None
+    if interval != "month":
+        return settings.DISCOUNT_YEARLY_ID
+    end = settings.DISCOUNT_END_AT
+    if end is None:
+        return settings.DISCOUNT_MONTHLY_ID
+    return f"{settings.DISCOUNT_MONTHLY_ID}_{invoice_months(current, end)}m"
+
+
 def apply_subscription_discount(amount: int, discount: int | None) -> tuple[int, int]:
     """Subtract a tier's promotional discount from a price.
 
@@ -159,7 +185,12 @@ def apply_subscription_discount(amount: int, discount: int | None) -> tuple[int,
     Returns:
         `(net_amount, discount_pct)`; `discount_pct` is rounded, for display.
     """
-    if not settings.ENABLE_DISCOUNT or not discount or discount <= 0 or amount <= 0:
+    if (
+        not subscription_discount_active()
+        or not discount
+        or discount <= 0
+        or amount <= 0
+    ):
         return amount, 0
     applied = min(discount, amount)
     return amount - applied, round(applied * 100 / amount)

@@ -17,6 +17,7 @@ from virtual_labs.infrastructure.db.models import (
     SubscriptionTier as SubscriptionTierModel,
 )
 from virtual_labs.infrastructure.kc.models import AuthUser
+from virtual_labs.services.billing import subscription_discount_active
 
 
 def create_price_option(
@@ -75,6 +76,7 @@ async def list_subscription_tiers(
         subscription_tier_models = result.scalars().all()
 
         subscription_tiers: List[SubscriptionTier] = []
+        discount_on = subscription_discount_active()
 
         for tier_model in subscription_tier_models:
             price_options: List[PriceOption] = []
@@ -84,7 +86,7 @@ async def list_subscription_tiers(
                     create_price_option(
                         tier_model.stripe_monthly_price_id,
                         tier_model.monthly_amount,
-                        tier_model.monthly_discount,
+                        tier_model.monthly_discount if discount_on else 0,
                         tier_model.currency,
                         IntervalType.MONTH,
                         tier_model.name,
@@ -96,7 +98,7 @@ async def list_subscription_tiers(
                     create_price_option(
                         tier_model.stripe_yearly_price_id,
                         tier_model.yearly_amount,
-                        tier_model.yearly_discount,
+                        tier_model.yearly_discount if discount_on else 0,
                         tier_model.currency,
                         IntervalType.YEAR,
                         tier_model.name,
