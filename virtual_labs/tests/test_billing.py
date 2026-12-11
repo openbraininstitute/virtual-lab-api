@@ -378,13 +378,18 @@ def test_without_an_end_date_the_plain_coupons_are_used(
     assert subscription_coupon_id("month") is None
 
 
+# for tests on the real clock: ends that don't move into the past over time
+FAR_END = datetime(2999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+PAST_END = datetime(2020, 1, 31, 23, 59, 59, tzinfo=timezone.utc)
+
+
 def test_quote_shows_no_discount_after_the_promotion_ends(
-    promotion_2027: None, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(settings, "ENABLE_DISCOUNT", True)
+    monkeypatch.setattr(settings, "DISCOUNT_END_AT", FAR_END)
     assert apply_subscription_discount(5000, 2500) == (2500, 50)
-    monkeypatch.setattr(
-        settings, "DISCOUNT_END_AT", datetime(2020, 1, 1, tzinfo=timezone.utc)
-    )
+    monkeypatch.setattr(settings, "DISCOUNT_END_AT", PAST_END)
     assert apply_subscription_discount(5000, 2500) == (5000, 0)
 
 
@@ -432,18 +437,16 @@ async def _tier_list_discounts() -> list[int]:
 
 @pytest.mark.asyncio
 async def test_tier_list_shows_the_discount_only_while_it_is_charged(
-    promotion_2027: None, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(settings, "ENABLE_DISCOUNT", True)
+    monkeypatch.setattr(settings, "DISCOUNT_END_AT", FAR_END)
     assert await _tier_list_discounts() == [2500, 27500]
 
-    monkeypatch.setattr(
-        settings,
-        "DISCOUNT_END_AT",
-        datetime(2020, 1, 31, 23, 59, 59, tzinfo=timezone.utc),
-    )
+    monkeypatch.setattr(settings, "DISCOUNT_END_AT", PAST_END)
     assert await _tier_list_discounts() == [0, 0]
 
-    monkeypatch.setattr(settings, "DISCOUNT_END_AT", END_2027)
+    monkeypatch.setattr(settings, "DISCOUNT_END_AT", FAR_END)
     monkeypatch.setattr(settings, "ENABLE_DISCOUNT", False)
     assert await _tier_list_discounts() == [0, 0]
 
