@@ -1,3 +1,4 @@
+from datetime import timedelta, timezone
 from decimal import Decimal
 from os import getenv
 from typing import Annotated, Any, Literal, TypeGuard, get_args
@@ -120,7 +121,8 @@ class Settings(BaseSettings):
     ENABLE_DISCOUNT: bool = False
     DISCOUNT_MONTHLY_ID: str = "monthly-special-launch-price"
     DISCOUNT_YEARLY_ID: str = "yearly-special-launch-price"
-    # Must equal the coupons' redeem_by. When set, DISCOUNT_MONTHLY_ID is a prefix.
+    # Must equal the coupons' redeem_by and be the last second of a month.
+    # When set, DISCOUNT_MONTHLY_ID is a prefix.
     DISCOUNT_END_AT: AwareDatetime | None = None
 
     WELCOME_BONUS_CREDITS: Decimal = Decimal(100)
@@ -214,6 +216,23 @@ class Settings(BaseSettings):
         if discount < Decimal(0) or Decimal(1) < discount:
             raise ValueError("Discount must be between 0 and 1")
         return discount
+
+    @field_validator("DISCOUNT_END_AT")
+    @classmethod
+    def validate_discount_end(cls, end: AwareDatetime | None) -> AwareDatetime | None:
+        # coupons count whole months, so only a month end lines up with them
+        after = end and end.astimezone(timezone.utc) + timedelta(seconds=1)
+        if after and (after.day, after.hour, after.minute, after.second) != (
+            1,
+            0,
+            0,
+            0,
+        ):
+            raise ValueError(
+                "DISCOUNT_END_AT must be the last second of a month in UTC, "
+                "e.g. 2027-12-31T23:59:59Z"
+            )
+        return end
 
 
 settings = Settings()

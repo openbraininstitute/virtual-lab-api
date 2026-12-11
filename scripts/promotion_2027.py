@@ -153,7 +153,7 @@ def start(client: stripe.StripeClient, apply: bool) -> bool:
 
     now = datetime.now(timezone.utc)
     new_ids = {c.id for c in ALL_COUPONS}
-    done = moved = skipped = 0
+    done = moved = skipped = others = 0
     for sub in iter_live_subscriptions(client):
         current = coupon_id_of(sub.discount)
         invoice = sub.latest_invoice
@@ -162,6 +162,12 @@ def start(client: stripe.StripeClient, apply: bool) -> bool:
             done += 1
             continue
         if current not in OLD_COUPONS and last_paid not in OLD_COUPONS:
+            # listed so nobody is left out unnoticed
+            others += 1
+            logger.info(
+                f"· not on the promotion: {sub.id} (customer {sub.customer}, "
+                f"discount {current}, last invoice {last_paid})"
+            )
             continue
 
         interval: Interval = sub["items"].data[0].price.recurring.interval
@@ -197,7 +203,10 @@ def start(client: stripe.StripeClient, apply: bool) -> bool:
         )
 
     verb = "moved" if apply else "to move"
-    logger.info(f"\n{verb}: {moved}, already done: {done}, skipped (errors): {skipped}")
+    logger.info(
+        f"\n{verb}: {moved}, already done: {done}, skipped (errors): {skipped}, "
+        f"not on the promotion: {others}"
+    )
     if not apply:
         logger.info("dry-run: nothing written. Add --apply to do it.")
     return skipped == 0

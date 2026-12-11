@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 from types import SimpleNamespace
@@ -27,6 +28,9 @@ from virtual_labs.services.billing import (
     quote_expires_at_end_of_today,
     quote_to_response,
     subscription_coupon_id,
+)
+from virtual_labs.usecases.subscription.list_subscription_tiers import (
+    list_subscription_tiers,
 )
 from virtual_labs.tests.utils import (
     cleanup_all_user_labs,
@@ -382,6 +386,66 @@ def test_quote_shows_no_discount_after_the_promotion_ends(
         settings, "DISCOUNT_END_AT", datetime(2020, 1, 1, tzinfo=timezone.utc)
     )
     assert apply_subscription_discount(5000, 2500) == (5000, 0)
+
+
+@pytest.mark.parametrize(
+    "end",
+    ["2027-12-31T23:59:59Z", "2028-02-29T23:59:59Z", "2028-01-01T00:59:59+01:00"],
+)
+def test_discount_end_accepts_the_last_second_of_a_month(end: str) -> None:
+    app = cast(Any, Settings)(
+        _env_file=None, DEPLOYMENT_ENV="development", DISCOUNT_END_AT=end
+    )
+    assert app.DISCOUNT_END_AT is not None
+
+
+@pytest.mark.parametrize("end", ["2027-06-15T00:00:00Z", "2027-12-31T00:00:00Z"])
+def test_discount_end_rejects_a_mid_month_end(end: str) -> None:
+    with pytest.raises(ValidationError, match="last second of a month"):
+        cast(Any, Settings)(
+            _env_file=None, DEPLOYMENT_ENV="development", DISCOUNT_END_AT=end
+        )
+
+
+async def _tier_list_discounts() -> list[int]:
+    tier = SimpleNamespace(
+        id=uuid4(),
+        name="Pro",
+        description=None,
+        stripe_monthly_price_id="price_m",
+        monthly_amount=5000,
+        monthly_discount=2500,
+        stripe_yearly_price_id="price_y",
+        yearly_amount=55000,
+        yearly_discount=27500,
+        currency="chf",
+        features=None,
+        plan_metadata=None,
+        sanity_id=None,
+    )
+    db = AsyncMock()
+    db.execute.return_value.scalars = lambda: SimpleNamespace(all=lambda: [tier])
+    response = await list_subscription_tiers(cast(Any, None), db)
+    body = json.loads(bytes(response.body))
+    return [p["discount"] for p in body["data"]["tiers"][0]["prices"]]
+
+
+@pytest.mark.asyncio
+async def test_tier_list_shows_the_discount_only_while_it_is_charged(
+    promotion_2027: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert await _tier_list_discounts() == [2500, 27500]
+
+    monkeypatch.setattr(
+        settings,
+        "DISCOUNT_END_AT",
+        datetime(2020, 1, 31, 23, 59, 59, tzinfo=timezone.utc),
+    )
+    assert await _tier_list_discounts() == [0, 0]
+
+    monkeypatch.setattr(settings, "DISCOUNT_END_AT", END_2027)
+    monkeypatch.setattr(settings, "ENABLE_DISCOUNT", False)
+    assert await _tier_list_discounts() == [0, 0]
 
 
 @pytest.mark.asyncio
